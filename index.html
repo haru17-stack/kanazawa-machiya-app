@@ -8,6 +8,11 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- html5-qrcode CDN -->
     <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+<style>
+@keyframes stampPress {0%{transform:scale(1.45) rotate(-12deg);opacity:.15}65%{transform:scale(.92) rotate(3deg);opacity:1}100%{transform:scale(1) rotate(0)}}
+.stamp-new {animation:stampPress .55s ease-out both;}
+@media(prefers-reduced-motion:reduce){.stamp-new{animation:none}}
+</style>
 </head>
 <body class="bg-gray-50 text-gray-800 font-sans pb-28">
 
@@ -77,7 +82,9 @@
             <p class="text-xs text-gray-600 mb-3">集めたスタンプと、それぞれのスポットで使える個別クーポンを確認できます。</p>
             
             <div class="bg-white p-3 rounded-lg shadow mb-4">
-                <h3 class="font-bold text-xs text-gray-500 uppercase mb-2">スタンプ獲得状況</h3>
+                <div class="flex justify-between items-center mb-2"><h3 class="font-bold text-sm text-amber-900">スタンプ獲得状況</h3><span id="stamp-count" class="font-bold text-amber-900" aria-live="polite">0 / 4個</span></div>
+                <div id="stamp-progress" role="progressbar" aria-label="スタンプ獲得状況" aria-valuemin="0" aria-valuemax="4" aria-valuenow="0" class="h-3 bg-gray-200 rounded-full overflow-hidden mb-3"><div id="stamp-progress-fill" class="h-full bg-amber-700 transition-all duration-500" style="width:0%"></div></div>
+                <div id="stamp-complete" class="hidden bg-amber-100 border border-amber-300 rounded-lg p-3 mb-3 text-center text-amber-900 font-bold text-sm" role="status">🎉 全4種類コンプリート！<br><span class="text-xs">金澤町家巡り達成おめでとうございます！</span></div>
                 <div class="grid grid-cols-2 gap-3" id="stamp-grid"></div>
             </div>
 
@@ -194,6 +201,7 @@
         let html5QrCode = null;
         let scannerIsRunning = false;
         let timerIntervals = {};
+        let newestStampId = null;
 
         // スポット一覧の表示
         const spotListEl = document.getElementById('spot-list');
@@ -216,7 +224,7 @@
                     <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(spot.query)}" target="_blank" class="bg-blue-600 active:scale-95 text-white px-3 py-1.5 rounded text-[11px] font-bold flex items-center shadow-sm transition">
                         🗺️ Googleマップで見る
                     </a>
-                    <span class="px-3 py-1.5 rounded text-[11px] font-bold shadow-sm ${hasStamp ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-gray-200 text-gray-600'}">
+                    <span id="map-stamp-${spot.id}" class="px-3 py-1.5 rounded text-[11px] font-bold shadow-sm ${hasStamp ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-gray-200 text-gray-600'}">
                         ${hasStamp ? '✅ スタンプ取得済' : '🔒 未獲得'}
                     </span>
                 </div>
@@ -298,6 +306,7 @@
             if (matchedSpot) {
                 if (!collectedStamps.includes(matchedSpot.id)) {
                     collectedStamps.push(matchedSpot.id);
+                    newestStampId = matchedSpot.id;
                     localStorage.setItem('kanazawa_stamps', JSON.stringify(collectedStamps));
                     
                     if (navigator.vibrate) {
@@ -305,8 +314,8 @@
                     }
 
                     alert(`🎉 【${matchedSpot.name}】のスタンプをゲットしました！\n専用クーポンが利用可能になりました！`);
-                    updateStampsUI();
                     switchTab('stamps');
+                    updateStampsUI();
                 } else {
                     alert(`ℹ️ 【${matchedSpot.name}】のスタンプはすでに獲得済みです！`);
                 }
@@ -370,24 +379,53 @@
             timerIntervals[spotId] = setInterval(updateTimer, 1000);
         }
 
+        // 町家をモチーフにしたオリジナルの印影（実物の正確な外観図ではありません）
+        const stampDesigns = {
+            1: {color:'#a52b32', label:'涌波', motif:'<path d="M20 51L60 28L100 51M29 48V83H91V48M29 58H91M39 59V83M48 59V83M57 59V83M66 59V83M75 59V83M84 59V83"/>'},
+            2: {color:'#245a88', label:'町家情報館', motif:'<path d="M18 48L60 26L102 48M28 46V83H92V46M28 62H92M38 50H53V60H38ZM67 50H82V60H67ZM40 66V83M49 66V83M70 66V83M79 66V83"/>'},
+            3: {color:'#28704d', label:'学生の家', motif:'<path d="M19 50L60 29L101 50M28 48V83H92V48M36 56H54V70H36ZM66 56H84V70H66ZM54 83V73Q60 65 66 73V83M45 56V70M75 56V70"/>'},
+            4: {color:'#75427d', label:'中村邸', motif:'<path d="M22 43L60 24L98 43M30 41V83H90V41M24 61L60 51L96 61M38 44H54V53H38ZM66 44H82V53H66ZM40 64V83M50 64V83M60 64V83M70 64V83M80 64V83"/>'}
+        };
+        function stampArtwork(spot, hasStamp) {
+            const d = stampDesigns[spot.id];
+            const color = hasStamp ? d.color : '#9ca3af';
+            return `<svg viewBox="0 0 120 120" class="w-24 h-24 mb-2 ${hasStamp && newestStampId === spot.id ? 'stamp-new' : ''}" aria-hidden="true" style="color:${color}">
+                <g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><circle cx="60" cy="60" r="55" ${hasStamp ? '' : 'stroke-dasharray="4 4"'}/><circle cx="60" cy="60" r="50"/>${d.motif}</g>
+                <g fill="currentColor" text-anchor="middle" font-weight="bold"><text x="60" y="20" font-size="9">金澤町家巡り</text><text x="60" y="98" font-size="12">${d.label}</text></g>
+            </svg>`;
+        }
+
         // スタンプ・クーポンUIの更新
         function updateStampsUI() {
             const grid = document.getElementById('stamp-grid');
             if(!grid) return;
             grid.innerHTML = "";
+            const count = spots.filter(spot => collectedStamps.includes(spot.id)).length;
+            document.getElementById('stamp-count').textContent = `${count} / ${spots.length}個`;
+            document.getElementById('stamp-progress').setAttribute('aria-valuenow', count);
+            document.getElementById('stamp-progress-fill').style.width = `${count / spots.length * 100}%`;
+            document.getElementById('stamp-complete').classList.toggle('hidden', count !== spots.length);
             
             spots.forEach(spot => {
                 const hasStamp = collectedStamps.includes(spot.id);
                 const card = document.createElement('div');
                 card.className = `p-3 rounded-lg border text-center flex flex-col items-center justify-center ${hasStamp ? 'bg-amber-50 border-amber-300' : 'bg-gray-100 border-gray-200'}`;
                 card.innerHTML = `
-                    <div class="text-2xl mb-1">${hasStamp ? '⛩️' : '🔒'}</div>
+                    ${stampArtwork(spot, hasStamp)}
                     <span class="text-[11px] font-bold ${hasStamp ? 'text-amber-900' : 'text-gray-400'}">${spot.name}</span>
                     <span class="text-[9px] mt-1 px-2 py-0.5 rounded ${hasStamp ? 'bg-amber-200 text-amber-800 font-bold' : 'bg-gray-200 text-gray-500'}">${hasStamp ? '獲得済み' : '未獲得'}</span>
                 `;
                 grid.appendChild(card);
             });
 
+            spots.forEach(spot => {
+                const badge = document.getElementById(`map-stamp-${spot.id}`);
+                if (badge && collectedStamps.includes(spot.id)) {
+                    badge.className = 'px-3 py-1.5 rounded text-[11px] font-bold shadow-sm bg-amber-100 text-amber-800 border border-amber-300';
+                    badge.textContent = '✅ スタンプ取得済';
+                }
+            });
+            newestStampId = null;
             // スポット別クーポンカードの生成
             const couponContainer = document.getElementById('coupon-container');
             if(couponContainer) {
