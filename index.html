@@ -86,6 +86,8 @@
                 <div id="stamp-progress" role="progressbar" aria-label="スタンプ獲得状況" aria-valuemin="0" aria-valuemax="4" aria-valuenow="0" class="h-3 bg-gray-200 rounded-full overflow-hidden mb-3"><div id="stamp-progress-fill" class="h-full bg-amber-700 transition-all duration-500" style="width:0%"></div></div>
                 <div id="stamp-complete" class="hidden bg-amber-100 border border-amber-300 rounded-lg p-3 mb-3 text-center text-amber-900 font-bold text-sm" role="status">🎉 全4種類コンプリート！<br><span class="text-xs">金澤町家巡り達成おめでとうございます！</span></div>
                 <div class="grid grid-cols-2 gap-3" id="stamp-grid"></div>
+                <button type="button" onclick="resetStamps()" class="mt-4 w-full border border-red-400 text-red-700 rounded-lg py-2 text-xs font-bold">↻ スタンプをリセット</button>
+                <p class="text-[10px] text-gray-500 text-center mt-2">スタンプのみ初期化します。クーポンの獲得・発券履歴は保持されます。</p>
             </div>
 
             <!-- スポット別クーポン一覧コンテナ -->
@@ -202,6 +204,19 @@
         let scannerIsRunning = false;
         let timerIntervals = {};
         let newestStampId = null;
+        // 旧版で獲得済みのスタンプ・クーポンも引き継ぐ
+        let unlockedCoupons = new Set([...JSON.parse(localStorage.getItem('kanazawa_coupon_unlocked') || '[]'), ...collectedStamps, ...spots.filter(s => couponStates[s.id]).map(s => s.id)]);
+        function saveUnlockedCoupons() {
+            localStorage.setItem('kanazawa_coupon_unlocked', JSON.stringify([...unlockedCoupons]));
+        }
+        saveUnlockedCoupons();
+        function resetStamps() {
+            if (!confirm('スタンプをすべてリセットしますか？ クーポンの獲得・発券履歴は残ります。')) return;
+            collectedStamps = [];
+            newestStampId = null;
+            localStorage.setItem('kanazawa_stamps', '[]');
+            updateStampsUI();
+        }
 
         // スポット一覧の表示
         const spotListEl = document.getElementById('spot-list');
@@ -306,6 +321,9 @@
             if (matchedSpot) {
                 if (!collectedStamps.includes(matchedSpot.id)) {
                     collectedStamps.push(matchedSpot.id);
+                    const alreadyUnlocked = unlockedCoupons.has(matchedSpot.id);
+                    unlockedCoupons.add(matchedSpot.id);
+                    saveUnlockedCoupons();
                     newestStampId = matchedSpot.id;
                     localStorage.setItem('kanazawa_stamps', JSON.stringify(collectedStamps));
                     
@@ -313,7 +331,7 @@
                         navigator.vibrate(200);
                     }
 
-                    alert(`🎉 【${matchedSpot.name}】のスタンプをゲットしました！\n専用クーポンが利用可能になりました！`);
+                    alert(`🎉 【${matchedSpot.name}】のスタンプをゲットしました！\n${alreadyUnlocked ? "クーポンの獲得・発券履歴は変更されません。" : "専用クーポンが利用可能になりました！"}`);
                     switchTab('stamps');
                     updateStampsUI();
                 } else {
@@ -343,6 +361,12 @@
         // クーポン発券処理（スポット別）
         function issueCoupon(spotId) {
             closeModal();
+            const previous = couponStates[spotId];
+            if (!unlockedCoupons.has(spotId) || (previous && (previous.isUsed || previous.expireTime > 0))) {
+                alert('このクーポンは発券できません。');
+                updateStampsUI();
+                return;
+            }
             const expireTime = Date.now() + 5 * 60 * 1000; // 5分後
             
             couponStates[spotId] = {
@@ -423,12 +447,16 @@
                 if (badge && collectedStamps.includes(spot.id)) {
                     badge.className = 'px-3 py-1.5 rounded text-[11px] font-bold shadow-sm bg-amber-100 text-amber-800 border border-amber-300';
                     badge.textContent = '✅ スタンプ取得済';
+                } else if (badge) {
+                    badge.className = 'px-3 py-1.5 rounded text-[11px] font-bold shadow-sm bg-gray-200 text-gray-600';
+                    badge.textContent = '🔒 未獲得';
                 }
             });
             newestStampId = null;
             // スポット別クーポンカードの生成
             const couponContainer = document.getElementById('coupon-container');
             if(couponContainer) {
+                Object.values(timerIntervals).forEach(clearInterval);
                 couponContainer.innerHTML = `<h3 class="font-bold text-xs text-gray-500 uppercase mb-2">🎟️ スポット別特典クーポン一覧</h3>`;
                 
                 spots.forEach(spot => {
@@ -438,7 +466,7 @@
                     const cardBox = document.createElement('div');
                     cardBox.className = "bg-white p-4 rounded-lg shadow border border-amber-100";
 
-                    if (!hasStamp) {
+                    if (!unlockedCoupons.has(spot.id)) {
                         // ロック中
                         cardBox.innerHTML = `
                             <div class="flex items-center justify-between mb-1">
@@ -451,6 +479,8 @@
                     } else if (state.isUsed || (state.expireTime > 0 && now >= state.expireTime)) {
                         // 失効・使用済み
                         state.isUsed = true;
+                        couponStates[spot.id] = state;
+                        localStorage.setItem('kanazawa_coupon_states', JSON.stringify(couponStates));
                         cardBox.innerHTML = `
                             <div class="flex items-center justify-between mb-1">
                                 <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-gray-100 text-gray-600">⚠️ ${spot.name}</span>
@@ -477,7 +507,7 @@
                             </div>
                             <p class="text-[10px] text-gray-500 mt-2 text-center">※お店のスタッフにこの画面をご提示ください。</p>
                         `;
-                        startCountdown(spot.id, state.expireTime);
+
                     } else {
                         // 獲得済みだが未発券
                         cardBox.innerHTML = `
@@ -493,6 +523,7 @@
                         `;
                     }
                     couponContainer.appendChild(cardBox);
+                    if (unlockedCoupons.has(spot.id) && !state.isUsed && state.expireTime > now) startCountdown(spot.id, state.expireTime);
                 });
             }
         }
